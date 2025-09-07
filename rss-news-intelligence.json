@@ -1,0 +1,358 @@
+{
+  "name": "RSS News Intelligence Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "cronExpression": "*/30 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-trigger",
+      "name": "Schedule_RSS_Check",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "notes": "Triggers RSS feed check every 30 minutes"
+    },
+    {
+      "parameters": {
+        "url": "https://techcrunch.com/feed/",
+        "options": {
+          "ignoreSSL": false,
+          "splitRSSItems": true
+        }
+      },
+      "id": "rss-techcrunch",
+      "name": "Read_TechCrunch_Feed",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [460, 200],
+      "notes": "Read latest articles from TechCrunch RSS feed"
+    },
+    {
+      "parameters": {
+        "url": "https://hnrss.org/newest",
+        "options": {
+          "ignoreSSL": false,
+          "splitRSSItems": true
+        }
+      },
+      "id": "rss-hackernews",
+      "name": "Read_HackerNews_Feed", 
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "notes": "Read latest articles from Hacker News RSS feed"
+    },
+    {
+      "parameters": {
+        "url": "https://feeds.feedburner.com/ars/technica",
+        "options": {
+          "ignoreSSL": false,
+          "splitRSSItems": true
+        }
+      },
+      "id": "rss-arstechnica",
+      "name": "Read_ArsTechnica_Feed",
+      "type": "n8n-nodes-base.rssFeedRead", 
+      "typeVersion": 1,
+      "position": [460, 400],
+      "notes": "Read latest articles from Ars Technica RSS feed"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge RSS items from all feeds and add source info\nconst allItems = [];\n\n// Process TechCrunch items\nif ($input('Read_TechCrunch_Feed').all().length > 0) {\n  const techcrunchItems = $input('Read_TechCrunch_Feed').all();\n  for (const item of techcrunchItems) {\n    allItems.push({\n      ...item.json,\n      source: 'techcrunch',\n      feed_url: 'https://techcrunch.com/feed/'\n    });\n  }\n}\n\n// Process HackerNews items\nif ($input('Read_HackerNews_Feed').all().length > 0) {\n  const hnItems = $input('Read_HackerNews_Feed').all();\n  for (const item of hnItems) {\n    allItems.push({\n      ...item.json,\n      source: 'hackernews',\n      feed_url: 'https://hnrss.org/newest'\n    });\n  }\n}\n\n// Process ArsTechnica items\nif ($input('Read_ArsTechnica_Feed').all().length > 0) {\n  const arsItems = $input('Read_ArsTechnica_Feed').all();\n  for (const item of arsItems) {\n    allItems.push({\n      ...item.json,\n      source: 'arstechnica',\n      feed_url: 'https://feeds.feedburner.com/ars/technica'\n    });\n  }\n}\n\n// Sort by publication date (newest first) and limit to 10\nallItems.sort((a, b) => new Date(b.isoDate || b.pubDate) - new Date(a.isoDate || a.pubDate));\nconst limitedItems = allItems.slice(0, 10);\n\nreturn limitedItems.map(item => ({ json: item }));"
+      },
+      "id": "merge-feeds",
+      "name": "Merge_RSS_Feeds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "notes": "Combine all RSS feeds, add source info, and limit to 10 latest items"
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "create",
+        "chatId": "gpt-3.5-turbo",
+        "text": "Analyze this tech news article for relevance to developers and startups.\n\nTitle: {{ $json.title }}\nDescription: {{ $json.contentSnippet || $json.description }}\nSource: {{ $json.source }}\nLink: {{ $json.link }}\n\nProvide response in JSON format:\n{\n  \"relevance_score\": [1-10],\n  \"summary\": \"[150 characters max summary]\",\n  \"is_relevant\": [true/false for score >= 7],\n  \"reasoning\": \"[brief explanation]\"\n}\n\nFocus on: AI/ML, startups, developer tools, programming languages, tech industry trends.\nAvoid: General business news, non-tech politics, entertainment tech.",
+        "options": {
+          "maxTokens": 200,
+          "temperature": 0.1
+        }
+      },
+      "id": "openai-filter", 
+      "name": "Analyze_Relevance",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [900, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      },
+      "notes": "Use OpenAI to analyze article relevance and generate summary"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse OpenAI response and merge with original article data\nconst originalItem = $input().first().json;\nconst aiResponse = $json.choices[0].message.content;\n\nlet aiAnalysis;\ntry {\n  aiAnalysis = JSON.parse(aiResponse);\n} catch (error) {\n  // Fallback if JSON parsing fails\n  aiAnalysis = {\n    relevance_score: 5,\n    summary: originalItem.title.substring(0, 150),\n    is_relevant: false,\n    reasoning: 'AI analysis failed - defaulting to not relevant'\n  };\n}\n\n// Ensure boolean conversion\naiAnalysis.is_relevant = aiAnalysis.relevance_score >= 7;\n\nconst enrichedItem = {\n  ...originalItem,\n  ai_analysis: aiAnalysis,\n  relevance_score: aiAnalysis.relevance_score,\n  summary: aiAnalysis.summary,\n  is_relevant: aiAnalysis.is_relevant,\n  reasoning: aiAnalysis.reasoning,\n  processed_at: new Date().toISOString()\n};\n\nreturn { json: enrichedItem };"
+      },
+      "id": "parse-ai-response",
+      "name": "Parse_AI_Analysis", 
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300],
+      "notes": "Parse OpenAI response and merge with article data"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.is_relevant }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "relevance-check",
+      "name": "Check_Relevance",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300],
+      "notes": "Route to Telegram if article is relevant (score >= 7)"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Schedule_RSS_Check').item.json.telegram_channel_id || 'YOUR_CHANNEL_ID' }}",
+        "text": "🔥 [TECH NEWS]\n{{ $json.title }}\n\n💡 {{ $json.summary }}\n🔗 {{ $json.link }}\n\n#{{ $json.source }} #score{{ $json.relevance_score }}",
+        "additionalFields": {
+          "parseMode": "HTML",
+          "disableWebPagePreview": false
+        }
+      },
+      "id": "telegram-sender",
+      "name": "Send_Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1560, 200],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot API"
+        }
+      },
+      "notes": "Send formatted alert to Telegram channel/group"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "={{ $('Schedule_RSS_Check').item.json.google_sheet_id || 'YOUR_SHEET_ID' }}",
+        "sheetName": "RSS_Intelligence_Log",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.processed_at }}",
+            "source": "={{ $json.source }}",
+            "title": "={{ $json.title }}",
+            "link": "={{ $json.link }}", 
+            "summary": "={{ $json.summary }}",
+            "relevance_score": "={{ $json.relevance_score }}",
+            "telegram_sent": "={{ $json.is_relevant ? 'YES' : 'NO' }}",
+            "status": "SUCCESS"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-logger",
+      "name": "Log_Processing",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1560, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-credentials", 
+          "name": "Google Sheets OAuth2 API"
+        }
+      },
+      "notes": "Log all processed articles to Google Sheets for audit trail"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Update item to mark that Telegram was sent successfully\nconst item = $input().first().json;\nitem.telegram_sent = 'YES';\nitem.telegram_sent_at = new Date().toISOString();\nreturn { json: item };"
+      },
+      "id": "mark-telegram-sent",
+      "name": "Mark_Telegram_Sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1780, 200],
+      "notes": "Mark that Telegram message was sent successfully"
+    }
+  ],
+  "connections": {
+    "Schedule_RSS_Check": {
+      "main": [
+        [
+          {
+            "node": "Read_TechCrunch_Feed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read_HackerNews_Feed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read_ArsTechnica_Feed", 
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read_TechCrunch_Feed": {
+      "main": [
+        [
+          {
+            "node": "Merge_RSS_Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read_HackerNews_Feed": {
+      "main": [
+        [
+          {
+            "node": "Merge_RSS_Feeds",
+            "type": "main", 
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Read_ArsTechnica_Feed": {
+      "main": [
+        [
+          {
+            "node": "Merge_RSS_Feeds",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge_RSS_Feeds": {
+      "main": [
+        [
+          {
+            "node": "Analyze_Relevance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze_Relevance": {
+      "main": [
+        [
+          {
+            "node": "Parse_AI_Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse_AI_Analysis": {
+      "main": [
+        [
+          {
+            "node": "Check_Relevance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check_Relevance": {
+      "main": [
+        [
+          {
+            "node": "Send_Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log_Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send_Alert": {
+      "main": [
+        [
+          {
+            "node": "Mark_Telegram_Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark_Telegram_Sent": {
+      "main": [
+        [
+          {
+            "node": "Log_Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2025-01-09T10:00:00.000Z",
+      "updatedAt": "2025-01-09T10:00:00.000Z",
+      "id": "rss-monitoring",
+      "name": "RSS Monitoring"
+    },
+    {
+      "createdAt": "2025-01-09T10:00:00.000Z",
+      "updatedAt": "2025-01-09T10:00:00.000Z",
+      "id": "ai-powered",
+      "name": "AI-Powered"
+    },
+    {
+      "createdAt": "2025-01-09T10:00:00.000Z",
+      "updatedAt": "2025-01-09T10:00:00.000Z", 
+      "id": "tutorial",
+      "name": "Tutorial"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2025-01-09T10:00:00.000Z",
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

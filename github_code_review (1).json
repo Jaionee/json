@@ -1,0 +1,214 @@
+{
+  "name": "GitHub Code Review Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "github-code-review",
+        "options": {
+          "responseMode": "onReceived",
+          "responseData": "noData"
+        }
+      },
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "name": "GitHub_Issue_PR_Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "github-code-review"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Performance-optimized single-pass data extraction\nconst payload = $json;\nconst eventType = payload.action || 'opened';\nconst repo = payload.repository?.name || 'unknown';\nconst item = payload.issue || payload.pull_request;\n\n// Debug: Log the payload to see what we're getting\nconsole.log('Webhook payload:', JSON.stringify(payload, null, 2));\n\nif (!item) {\n  // If no issue/PR found, create a fallback structure\n  console.log('No issue/PR found, creating fallback');\n  return {\n    event_type: eventType,\n    content_type: 'Unknown',\n    repository: repo,\n    title: 'Webhook Test',\n    body: 'No issue or PR data in payload',\n    url: 'https://github.com',\n    author: 'system',\n    created_at: new Date().toISOString(),\n    number: 0,\n    labels: '',\n    processed_at: new Date().toISOString(),\n    extraction_time: Date.now()\n  };\n}\n\n// Single object construction for maximum performance\nconst result = {\n  event_type: eventType,\n  content_type: payload.issue ? 'Issue' : 'Pull Request',\n  repository: repo,\n  title: item.title || 'Untitled',\n  body: (item.body || 'No description provided').substring(0, 2000), // API efficiency limit\n  url: item.html_url,\n  author: item.user?.login || 'unknown',\n  created_at: item.created_at,\n  number: item.number,\n  labels: (item.labels || []).map(l => l.name).join(', '),\n  // Optimized timestamp\n  processed_at: new Date().toISOString(),\n  // Performance tracking\n  extraction_time: Date.now()\n};\n\nreturn result;"
+      },
+      "id": "b2c3d4e5-f6g7-8901-bcde-f23456789012",
+      "name": "Extract_Code_Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "mode": "list",
+          "value": "claude-3-haiku-20240307"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "You are a senior code reviewer. Analyze this GitHub {{ $json.content_type }}: \"{{ $json.title }}\"\nRepository: {{ $json.repository }}\nAuthor: {{ $json.author }}\nLabels: {{ $json.labels }}\n\nContent:\n{{ $json.body }}\n\nProvide analysis in EXACTLY this format:\nPRIORITY: [High/Medium/Low]\nSUMMARY: [1-2 sentences max describing the {{ $json.content_type }}]\nRECOMMENDATIONS: [3 bullet points max, each under 20 words]\nEFFORT: [Small/Medium/Large]\n\nKeep response under 350 tokens for optimal speed."
+            }
+          ]
+        },
+        "options": {
+          "system": "You are a senior code reviewer. Analyze GitHub issues and PRs with precision and speed. Always respond in the exact format requested to ensure fast processing.",
+          "maxTokens": 500,
+          "temperature": 0.3
+        }
+      },
+      "id": "c3d4e5f6-g7h8-9012-cdef-345678901234",
+      "name": "Analyze_Code_AI",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "continueOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Handle Anthropic response or create fallback\nlet aiAnalysis;\n\nif ($json.error) {\n  // Anthropic failed - use fallback response for performance\n  aiAnalysis = {\n    priority: 'Medium',\n    summary: 'AI analysis temporarily unavailable - requires manual review',\n    recommendations: ['• Review code manually', '• Check for obvious issues', '• Verify against requirements'],\n    effort: 'Medium',\n    ai_available: false\n  };\n} else {\n  // Parse Anthropic response (simplified output)\n  const response = $json.content || $json.text || $json.response || JSON.stringify($json);\n  \n  // Fast regex parsing for structured response\n  const priorityMatch = response.match(/PRIORITY:\\s*([^\\n]+)/i);\n  const summaryMatch = response.match(/SUMMARY:\\s*([^\\n]+)/i);\n  const recommendationsMatch = response.match(/RECOMMENDATIONS:\\s*([\\s\\S]*?)EFFORT:/i);\n  const effortMatch = response.match(/EFFORT:\\s*([^\\n]+)/i);\n  \n  aiAnalysis = {\n    priority: priorityMatch?.[1]?.trim() || 'Medium',\n    summary: summaryMatch?.[1]?.trim() || 'Analysis completed',\n    recommendations: recommendationsMatch?.[1]?.trim() || '• Review as needed',\n    effort: effortMatch?.[1]?.trim() || 'Medium',\n    ai_available: true\n  };\n}\n\n// Merge with original data for parallel processing\nreturn {\n  ...$input.first().json,\n  ai_analysis: aiAnalysis,\n  analysis_time: Date.now()\n};"
+      },
+      "id": "d4e5f6g7-h8i9-0123-defg-456789012345",
+      "name": "Process_AI_Response",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {
+          "reset": false
+        }
+      },
+      "id": "e5f6g7h8-i9j0-1234-efgh-567890123456",
+      "name": "Split_For_Parallel_Processing",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "subject": "🔍 Code Review: {{$json.title}}",
+        "toList": "{{$env.REVIEWER_EMAIL}}",
+        "htmlBody": "<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"UTF-8\">\n    <style>\n        body { font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; line-height: 1.6; }\n        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; border-radius: 8px 8px 0 0; margin: 0; }\n        .content { background: #ffffff; padding: 20px; border: 1px solid #e1e5e9; border-top: none; }\n        .priority-high { color: #d73502; font-weight: bold; background: #fff5f5; padding: 2px 8px; border-radius: 4px; }\n        .priority-medium { color: #fb8500; font-weight: bold; background: #fff8f0; padding: 2px 8px; border-radius: 4px; }\n        .priority-low { color: #38a169; font-weight: bold; background: #f0fff4; padding: 2px 8px; border-radius: 4px; }\n        .info-box { background: #f8f9fa; padding: 15px; border-left: 4px solid #0366d6; margin: 15px 0; border-radius: 4px; }\n        .button { background: #0366d6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; margin-top: 20px; font-weight: 500; }\n        .recommendations { background: #f6f8fa; padding: 15px; border-radius: 6px; margin: 15px 0; }\n        .footer { color: #6a737d; font-size: 12px; margin-top: 30px; padding-top: 15px; border-top: 1px solid #e1e5e9; }\n    </style>\n</head>\n<body>\n    <div class=\"header\">\n        <h2 style=\"margin: 0;\">🔍 {{$json.content_type}} Review Request</h2>\n    </div>\n    <div class=\"content\">\n        <div class=\"info-box\">\n            <strong>Repository:</strong> {{$json.repository}}<br>\n            <strong>Author:</strong> {{$json.author}}<br>\n            <strong>Priority:</strong> <span class=\"priority-{{$json.ai_analysis.priority | lower}}\">{{$json.ai_analysis.priority | upper}}</span><br>\n            <strong>Effort Estimate:</strong> {{$json.ai_analysis.effort}}\n        </div>\n        \n        <h3 style=\"color: #24292e; margin-top: 25px;\">📋 Summary</h3>\n        <p style=\"margin: 10px 0;\">{{$json.ai_analysis.summary}}</p>\n        \n        <h3 style=\"color: #24292e; margin-top: 25px;\">💡 Recommendations</h3>\n        <div class=\"recommendations\">\n            {{$json.ai_analysis.recommendations}}\n        </div>\n        \n        <div style=\"text-align: center; margin-top: 30px;\">\n            <a href=\"{{$json.url}}\" class=\"button\">Review on GitHub →</a>\n        </div>\n        \n        <div class=\"footer\">\n            Automated review by n8n workflow • {{$json.processed_at}} • {{#if $json.ai_analysis.ai_available}}AI Analysis{{else}}Manual Review Required{{/if}}\n        </div>\n    </div>\n</body>\n</html>"
+      },
+      "id": "f6g7h8i9-j0k1-2345-fghi-678901234567",
+      "name": "Send_Code_Review_Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [1340, 200],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "card",
+        "operation": "create",
+        "boardId": "={{$env.TRELLO_BOARD_ID}}",
+        "listId": "={{$env.TRELLO_LIST_ID}}",
+        "name": "🔍 {{$json.content_type}}: {{$json.title}}",
+        "description": "**Repository:** {{$json.repository}}\n**Author:** {{$json.author}}\n**Priority:** {{$json.ai_analysis.priority}}\n**Effort Estimate:** {{$json.ai_analysis.effort}}\n**Created:** {{$json.created_at}}\n{{#if $json.labels}}**Labels:** {{$json.labels}}{{/if}}\n\n## 📝 Summary\n{{$json.ai_analysis.summary}}\n\n## ✅ Recommendations\n{{$json.ai_analysis.recommendations}}\n\n## 🔗 Links\n- [View on GitHub]({{$json.url}})\n{{#unless $json.ai_analysis.ai_available}}\n\n⚠️ **Note:** AI analysis was unavailable - manual review required\n{{/unless}}\n\n---\n*Automated task created by n8n workflow at {{$json.processed_at}}*",
+        "additionalFields": {
+          "labelIds": "code-review,{{$json.ai_analysis.priority | lower}}-priority",
+          "position": "top"
+        }
+      },
+      "id": "g7h8i9j0-k1l2-3456-ghij-789012345678",
+      "name": "Create_Review_Task",
+      "type": "n8n-nodes-base.trello",
+      "typeVersion": 1,
+      "position": [1340, 400],
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "GitHub_Issue_PR_Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract_Code_Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract_Code_Data": {
+      "main": [
+        [
+          {
+            "node": "Analyze_Code_AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze_Code_AI": {
+      "main": [
+        [
+          {
+            "node": "Process_AI_Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process_AI_Response": {
+      "main": [
+        [
+          {
+            "node": "Split_For_Parallel_Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split_For_Parallel_Processing": {
+      "main": [
+        [
+          {
+            "node": "Send_Code_Review_Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create_Review_Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "createdAt": "2025-08-09T10:00:00.000Z",
+  "updatedAt": "2025-08-09T10:00:00.000Z",
+  "settings": {
+    "executionTimeout": 35,
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "staticData": {},
+  "tags": [
+    {
+      "createdAt": "2025-08-09T10:00:00.000Z",
+      "updatedAt": "2025-08-09T10:00:00.000Z",
+      "id": "1",
+      "name": "github-automation"
+    },
+    {
+      "createdAt": "2025-08-09T10:00:00.000Z",
+      "updatedAt": "2025-08-09T10:00:00.000Z",
+      "id": "2", 
+      "name": "code-review"
+    },
+    {
+      "createdAt": "2025-08-09T10:00:00.000Z",
+      "updatedAt": "2025-08-09T10:00:00.000Z",
+      "id": "3",
+      "name": "performance-optimized"
+    }
+  ],
+  "triggerCount": 1,
+  "versionId": "1"
+}

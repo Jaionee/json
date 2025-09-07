@@ -1,0 +1,998 @@
+{
+  "name": "My workflow 2",
+  "nodes": [
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "75a09e1b-364c-40cf-b126-179a0e06fb12",
+      "name": "Switch_FileTypeRouter",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -2240,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "url": "{{ $env.EPUB_PARSER_SERVICE_URL }}",
+        "sendBody": true,
+        "specifyBody": "binaryData",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "bd14baa3-fb19-4ccb-86eb-e679b4f30e33",
+      "name": "HTTP_EPUBParser",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2016,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process EPUB parsing response\nconst epubData = $input.all()[0];\nconst chapters = epubData.json?.chapters || [];\nconst pages = [];\n\nif (!chapters.length) {\n  throw new Error('No chapters found in EPUB file');\n}\n\nfor (let i = 0; i < chapters.length; i++) {\n  const chapter = chapters[i];\n  pages.push({\n    number: i + 1,\n    content: chapter.content || '',\n    formatting: chapter.formatting || [],\n    images: chapter.images || [],\n    wordCount: (chapter.content || '').split(/\\s+/).filter(word => word.length > 0).length,\n    chapterTitle: chapter.title || `Chapter ${i + 1}`,\n    chapterIndex: i\n  });\n}\n\nconst totalWords = pages.reduce((sum, page) => sum + page.wordCount, 0);\nconsole.log(`Processed EPUB with ${pages.length} chapters and ${totalWords} total words`);\n\nreturn {\n  ...epubData.json,\n  pages,\n  totalPages: pages.length,\n  totalWords,\n  processingTimestamp: new Date().toISOString()\n};"
+      },
+      "id": "c41c20e7-f945-4697-a354-c6966dd28b28",
+      "name": "Code_EPUBStructureParser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1856,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 3,
+        "options": {}
+      },
+      "id": "9086adaf-89d5-473f-bb7b-2998bb0b8153",
+      "name": "SplitInBatches_ProcessChunks",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -1456,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process and combine translation results\nconst chunkData = $input.all()[0];\nconst claudeResponse = $('Anthropic_ClaudeTranslator').item.json.response;\nconst gpt4Response = $('OpenAI_GPT4Validator').item.json.response;\n\n// Check if GPT-4 flagged any issues for review\nconst needsReview = gpt4Response.includes('[REVIEW_NEEDED:');\nconst reviewReason = needsReview ? \n  gpt4Response.match(/\\[REVIEW_NEEDED:\\s*([^\\]]+)\\]/)?.[1] : null;\n\n// Use GPT-4 enhanced version or Claude original\nconst finalTranslation = needsReview ? claudeResponse : gpt4Response;\n\nreturn {\n  ...chunkData.json,\n  originalText: chunkData.json.content,\n  claudeTranslation: claudeResponse,\n  gpt4Enhancement: gpt4Response,\n  finalTranslation: finalTranslation.replace(/\\[REVIEW_NEEDED:[^\\]]+\\]/g, '').trim(),\n  needsHumanReview: needsReview,\n  reviewReason: reviewReason,\n  translationQuality: needsReview ? 'needs_review' : 'approved',\n  translatedAt: new Date().toISOString(),\n  wordCount: finalTranslation.split(/\\s+/).filter(word => word.length > 0).length\n};"
+      },
+      "id": "8b6e3f79-523f-4737-809f-9dd9560ea608",
+      "name": "Code_TranslationProcessor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "d9a892b3-6a32-4958-9f29-83f52e8a10d7"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "82bf2ea2-4141-4798-8286-a0c7eda4ff89",
+      "name": "Switch_ReviewRouter",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -656,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "options": {}
+      },
+      "id": "dd4ca163-1172-423a-bc84-6abc88734ddf",
+      "name": "Wait_HumanReview",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -576,
+        608
+      ],
+      "webhookId": "7c8e6684-8adb-47db-906d-0b2ffdf4eba2"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Apply human corrections to translation\nconst reviewData = $input.all()[0];\nconst formData = reviewData.json.formData || reviewData.json.form || {};\nconst fd = formData;\n\n// Helper to fetch value by fuzzy key match\nfunction getVal(possibleKeys) {\n  const entries = Object.entries(fd);\n  for (const [k, v] of entries) {\n    const lk = k.toLowerCase();\n    if (possibleKeys.some(s => lk.includes(s))) return v;\n  }\n  return undefined;\n}\n\nconst originalTranslation = reviewData.json.finalTranslation;\n\nlet correctedTranslation = originalTranslation;\nconst correctionsRaw = getVal(['correcciones','corrections']);\n\nif (typeof correctionsRaw === 'string' && correctionsRaw.trim()) {\n  console.log('Applying human corrections...');\n  const correctionLines = correctionsRaw.split('\\n').filter(line => line.trim());\n  for (const correction of correctionLines) {\n    const [original, corrected] = correction.split('->').map(s => s.trim());\n    if (original && corrected) {\n      correctedTranslation = correctedTranslation.replace(new RegExp(original.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&'), 'gi'), corrected);\n      console.log(`Applied correction: '${original}' -> '${corrected}'`);\n    }\n  }\n}\n\nconst qualityRating = getVal(['calidad','quality']);\nconst reviewerNotes = getVal(['notas','notes']);\nconst specificIssues = getVal(['problemas','issues']);\nconst needsRetranslation = qualityRating === 'Necesita Revisión Mayor';\n\nreturn {\n  ...reviewData.json,\n  finalTranslation: correctedTranslation,\n  humanReviewed: true,\n  reviewedAt: new Date().toISOString(),\n  reviewQuality: qualityRating,\n  reviewNotes: reviewerNotes,\n  reviewIssues: specificIssues,\n  appliedCorrections: correctionsRaw,\n  needsRetranslation,\n  translationStatus: needsRetranslation ? 'needs_retranslation' : 'approved'\n};"
+      },
+      "id": "b1f05f89-43c3-4563-8e98-f25a7fb3185c",
+      "name": "Code_CorrectionApplicator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -576,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c45c1182-d41e-47aa-a7f3-c6f36a76af2b",
+      "name": "Switch_RetranslationRouter",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -864,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect all translation chunks back together\nconst allItems = $input.all();\nconsole.log(`Collecting ${allItems.length} translated chunks`);\n\n// Sort chunks by their original order\nconst sortedChunks = allItems.sort((a, b) => {\n  const aIndex = a.json.chunkIndex || 0;\n  const bIndex = b.json.chunkIndex || 0;\n  return aIndex - bIndex;\n});\n\n// Group chunks by page number\nconst pageGroups = {};\nfor (const chunk of sortedChunks) {\n  const pageNum = chunk.json.pageNumber;\n  if (!pageGroups[pageNum]) {\n    pageGroups[pageNum] = [];\n  }\n  pageGroups[pageNum].push(chunk.json);\n}\n\n// Reconstruct pages with translated content\nconst translatedPages = [];\nfor (const [pageNum, chunks] of Object.entries(pageGroups)) {\n  const combinedContent = chunks.map(chunk => chunk.finalTranslation).join(' ');\n  const originalFormatting = chunks[0].formatting || [];\n  \n  translatedPages.push({\n    pageNumber: parseInt(pageNum),\n    originalContent: chunks.map(chunk => chunk.originalText).join(' '),\n    translatedContent: combinedContent,\n    formatting: originalFormatting,\n    chapterTitle: chunks[0].chapterTitle,\n    wordCount: combinedContent.split(/\\s+/).filter(word => word.length > 0).length,\n    humanReviewed: chunks.some(chunk => chunk.humanReviewed),\n    reviewNotes: chunks.filter(chunk => chunk.reviewNotes).map(chunk => chunk.reviewNotes),\n    translationQuality: chunks.every(chunk => chunk.translationStatus === 'approved') ? 'approved' : 'needs_review'\n  });\n}\n\n// Calculate overall statistics\nconst totalOriginalWords = translatedPages.reduce((sum, page) => \n  sum + (page.originalContent.split(/\\s+/).filter(word => word.length > 0).length), 0);\nconst totalTranslatedWords = translatedPages.reduce((sum, page) => sum + page.wordCount, 0);\nconst reviewedPages = translatedPages.filter(page => page.humanReviewed).length;\n\nconsole.log(`Reconstruction complete: ${translatedPages.length} pages, ${totalTranslatedWords} words, ${reviewedPages} pages reviewed`);\n\nreturn {\n  processId: sortedChunks[0]?.json.processId,\n  fileName: sortedChunks[0]?.json.fileName || 'unknown_book',\n  sourceLanguage: sortedChunks[0]?.json.sourceLanguage || 'en',\n  targetLanguage: sortedChunks[0]?.json.targetLanguage || 'it',\n  translatedPages,\n  totalPages: translatedPages.length,\n  totalOriginalWords,\n  totalTranslatedWords,\n  reviewedPages,\n  translationCompletedAt: new Date().toISOString(),\n  overallQuality: translatedPages.every(page => page.translationQuality === 'approved') ? 'approved' : 'needs_review'\n};"
+      },
+      "id": "91aba2e7-a4b1-4ca2-81c8-b085713cd2ed",
+      "name": "Code_TranslationCollector",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -944,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reconstruct document with original formatting\nconst translatedData = $input.all()[0].json;\nconst pages = translatedData.translatedPages || [];\n\nif (!pages.length) {\n  throw new Error('No translated pages available for reconstruction');\n}\n\nconsole.log(`Reconstructing document with ${pages.length} pages`);\n\n// Build formatted document structure\nconst formattedDocument = {\n  metadata: {\n    title: extractBookTitle(pages),\n    originalFileName: translatedData.fileName,\n    processId: translatedData.processId,\n    sourceLanguage: translatedData.sourceLanguage,\n    targetLanguage: translatedData.targetLanguage,\n    translationDate: new Date().toISOString(),\n    totalPages: pages.length,\n    totalWords: translatedData.totalTranslatedWords,\n    reviewedPages: translatedData.reviewedPages,\n    overallQuality: translatedData.overallQuality\n  },\n  content: [],\n  amazonKdpFormatting: {\n    pageSize: 'AMAZON_STANDARD',\n    margins: { top: 72, bottom: 72, left: 90, right: 90 },\n    fontSize: 11,\n    fontFamily: 'Times New Roman',\n    lineHeight: 1.5,\n    paragraphSpacing: 12,\n    chapterSpacing: 24\n  }\n};\n\n// Process each page and apply formatting\nfor (const page of pages) {\n  const formattedPage = {\n    pageNumber: page.pageNumber,\n    chapterTitle: page.chapterTitle,\n    content: applyFormatting(page.translatedContent, page.formatting),\n    originalFormatting: page.formatting,\n    wordCount: page.wordCount,\n    qualityStatus: page.translationQuality\n  };\n  \n  formattedDocument.content.push(formattedPage);\n}\n\n// Helper function to extract book title\nfunction extractBookTitle(pages) {\n  // Look for title in first few pages\n  for (let i = 0; i < Math.min(3, pages.length); i++) {\n    const content = pages[i].translatedContent;\n    const lines = content.split('\\n').filter(line => line.trim());\n    \n    for (const line of lines) {\n      if (line.length > 10 && line.length < 100 && \n          !line.includes('.') && \n          line.split(' ').length <= 10) {\n        return line.trim();\n      }\n    }\n  }\n  return 'Libro Traducido';\n}\n\n// Helper function to apply formatting markers\nfunction applyFormatting(content, formatting) {\n  let formattedContent = content;\n  \n  if (!formatting || !formatting.length) {\n    return formattedContent;\n  }\n  \n  // Apply formatting markers in reverse order to preserve positions\n  const sortedFormatting = formatting.sort((a, b) => b.position - a.position);\n  \n  for (const format of sortedFormatting) {\n    switch (format.type) {\n      case 'header':\n        formattedContent = formattedContent.replace(\n          format.text,\n          `<h${format.level}>${format.text}</h${format.level}>`\n        );\n        break;\n      case 'chapter_start':\n        formattedContent = formattedContent.replace(\n          format.text,\n          `<div class=\"chapter-start\">${format.text}</div>`\n        );\n        break;\n    }\n  }\n  \n  return formattedContent;\n}\n\nconsole.log(`Document reconstruction complete. Title: ${formattedDocument.metadata.title}`);\n\nreturn formattedDocument;"
+      },
+      "id": "7613cca2-ddf5-4cd5-ac8c-6bb5126e42f7",
+      "name": "Code_FormatReconstructor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -768,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "url": "{{ $env.PDF_GENERATOR_SERVICE_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "response": {
+            "response": {}
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "98cb3ac7-afc8-452e-9ecd-47186ae19af9",
+      "name": "HTTP_PDFGenerator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -592,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate output meets Amazon KDP requirements\nconst generatedFile = $input.all()[0];\nconst binary = generatedFile.binary?.data;\nconst documentData = $('Code_FormatReconstructor').item.json;\n\nconst validation = {\n  passed: true,\n  issues: [],\n  warnings: [],\n  validatedAt: new Date().toISOString()\n};\n\nif (!binary) {\n  validation.passed = false;\n  validation.issues.push('No generated file binary data available');\n  return { json: validation };\n}\n\n// Check file size (Amazon limit: 650MB)\nlet fileSize = binary.fileSize || 0;\nif (!fileSize && binary.data) {\n  try {\n    fileSize = Buffer.from(binary.data, 'base64').length;\n  } catch (e) {\n    console.log('Unable to estimate file size from base64 data:', e.message);\n  }\n}\nif (fileSize > 650 * 1024 * 1024) {\n  validation.passed = false;\n  validation.issues.push('File exceeds Amazon size limit (650MB)');\n}\n\n// Check minimum file size (should have content)\nif (fileSize < 50 * 1024) { // Less than 50KB is suspicious\n  validation.warnings.push('File size is very small, may indicate generation issues');\n}\n\n// Validate document structure\nif (!documentData.metadata?.title) {\n  validation.issues.push('Document missing title metadata');\n}\n\nif (!documentData.content?.length) {\n  validation.passed = false;\n  validation.issues.push('Document has no content pages');\n}\n\n// Check page count consistency\nconst expectedPages = documentData.metadata?.totalPages || 0;\nconst actualPages = documentData.content?.length || 0;\nif (Math.abs(expectedPages - actualPages) > 2) {\n  validation.warnings.push(`Page count mismatch: expected ${expectedPages}, got ${actualPages}`);\n}\n\n// Validate word count\nconst wordCount = documentData.metadata?.totalWords || 0;\nif (wordCount < 1000) {\n  validation.warnings.push('Very low word count, may indicate extraction issues');\n}\n\n// Check translation quality\nconst overallQuality = documentData.metadata?.overallQuality;\nif (overallQuality !== 'approved') {\n  validation.warnings.push('Some translations may need additional review');\n}\n\n// Generate validation report\nconst report = {\n  fileSize: Math.round(fileSize / 1024) + ' KB',\n  pageCount: actualPages,\n  wordCount: wordCount,\n  translationQuality: overallQuality,\n  reviewedPages: documentData.metadata?.reviewedPages || 0,\n  fileName: documentData.metadata?.originalFileName || 'unknown'\n};\n\nconsole.log('Validation complete:', validation.passed ? 'PASSED' : 'FAILED');\nconsole.log('Issues:', validation.issues.length);\nconsole.log('Warnings:', validation.warnings.length);\n\nreturn {\n  json: {\n    validation,\n    report,\n    documentMetadata: documentData.metadata,\n    readyForDelivery: validation.passed && validation.issues.length === 0\n  },\n  binary: generatedFile.binary\n};"
+      },
+      "id": "3c2cbccf-2b18-4776-b4f1-f95d6b62994f",
+      "name": "Code_FinalValidator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -592,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1d3ec55a-c5c3-45a9-9aa7-7f465241729c",
+      "name": "Switch_DeliveryRouter",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -592,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.report.fileName.replace('.pdf', '').replace('.epub', '') }}_TRANSLATED_{{ $json.documentMetadata.targetLanguage.toUpperCase() }}_{{ $now.format('YYYY-MM-DD') }}.pdf",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "{{ $env.GOOGLE_DRIVE_TRANSLATIONS_FOLDER_ID }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "711330fb-66a1-4570-84b3-c7a154324e68",
+      "name": "GoogleDrive_UploadTranslation",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -368,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "{{ $env.SMTP_FROM_EMAIL }}",
+        "toEmail": "{{ $env.NOTIFICATION_EMAIL }}",
+        "subject": "Traducción Completa: {{ $json.documentMetadata.title }}",
+        "options": {
+          "attachments": "data",
+          "ccEmail": "{{ $env.CC_EMAIL || '' }}",
+          "allowUnauthorizedCerts": false
+        }
+      },
+      "id": "60a7198d-6f2d-4ca7-9f2c-9b66bfd6cf05",
+      "name": "Email_TranslationComplete",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        -80,
+        1408
+      ],
+      "webhookId": "c6bc9248-c880-47cb-90f1-6072bb55fdee"
+    },
+    {
+      "parameters": {
+        "fromEmail": "{{ $env.SMTP_FROM_EMAIL }}",
+        "toEmail": "{{ $env.NOTIFICATION_EMAIL }}",
+        "subject": "ERROR en Traducción: {{ $json.report?.fileName || 'Archivo desconocido' }}",
+        "options": {
+          "ccEmail": "{{ $env.CC_EMAIL || '' }}"
+        }
+      },
+      "id": "110bd94f-a2e6-4f22-ae2b-c51d6002281e",
+      "name": "Email_ValidationError",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        -368,
+        1632
+      ],
+      "webhookId": "c39b64e8-f2c1-4860-ad1e-057f4b062de8"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": {{ $json.readyForDelivery }},\n  \"processId\": \"{{ $json.documentMetadata?.processId || 'unknown' }}\",\n  \"fileName\": \"{{ $json.report?.fileName || 'unknown' }}\",\n  \"status\": \"{{ $json.readyForDelivery ? 'completed' : 'validation_failed' }}\",\n  \"translationSummary\": {\n    \"pages\": {{ $json.report?.pageCount || 0 }},\n    \"words\": {{ $json.report?.wordCount || 0 }},\n    \"reviewedPages\": {{ $json.report?.reviewedPages || 0 }},\n    \"quality\": \"{{ $json.report?.translationQuality || 'unknown' }}\",\n    \"fileSize\": \"{{ $json.report?.fileSize || 'unknown' }}\"\n  },\n  \"validation\": {\n    \"passed\": {{ $json.validation?.passed || false }},\n    \"issues\": {{ $json.validation?.issues?.length || 0 }},\n    \"warnings\": {{ $json.validation?.warnings?.length || 0 }}\n  },\n  \"completedAt\": \"{{ $json.validation?.validatedAt || $now }}\"\n}",
+        "options": {}
+      },
+      "id": "dde437ff-651e-42dd-9656-72af55b57226",
+      "name": "Webhook_Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        192,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Ingesta y validación\n- Webhook recibe PDF/EPUB\n- 'Code_FileValidator' valida tipo, extrae metadata y PRESERVA binario\n- Se asigna 'processId' y configuración de idiomas",
+        "height": 180,
+        "width": 320
+      },
+      "id": "d599a233-af48-41e9-80ed-167561d445e1",
+      "name": "Sticky_IngestaValidacion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2688,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Ruteo por tipo de archivo\n- Switch dirige por 'fileExtension'\n- PDF ➜ extracción + parseo\n- EPUB ➜ HTTP parser externo",
+        "width": 320,
+        "color": 2
+      },
+      "id": "19c31e61-c43f-457b-87e7-7a07a914b8f2",
+      "name": "Sticky_RuteoArchivo",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2064,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Segmentación y traducción\n- 'Code_ContentChunker' crea chunks con contexto\n- Anthropic (Claude) traduce\n- OpenAI (GPT-4) revisa y mejora",
+        "height": 180,
+        "width": 340,
+        "color": 3
+      },
+      "id": "d51c446e-a778-4c22-81ab-fb56a89c0612",
+      "name": "Sticky_SegmentacionTraduccion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1632,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Revisión humana (opcional)\n- Router detecta '[REVIEW_NEEDED]'\n- 'Wait' muestra formulario de revisión\n- Correcciones aplicadas por 'Code_CorrectionApplicator'",
+        "height": 200,
+        "width": 360,
+        "color": 4
+      },
+      "id": "e311ad42-3190-4797-9cc7-19695ed865ba",
+      "name": "Sticky_RevisionHumana",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Retraducción condicional\n- Si 'Necesita Revisión Mayor' ➜ reintenta vía Claude\n- Si no, continúa a colección",
+        "height": 320,
+        "width": 320,
+        "color": 5
+      },
+      "id": "b17fc12f-3f22-4743-a718-c4123875d521",
+      "name": "Sticky_Retraduccion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1344,
+        1104
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Colección y reconstrucción\n- 'TranslationCollector' ordena y agrupa por página\n- 'FormatReconstructor' aplica formato y metadatos KDP\n- Propaga 'processId' y estadísticas",
+        "height": 200,
+        "width": 360,
+        "color": 2
+      },
+      "id": "e4595cb5-7032-4199-8264-059da93fb6e1",
+      "name": "Sticky_Reconstruccion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -368,
+        1088
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Generación y validación final\n- Servicio HTTP genera PDF\n- 'FinalValidator' verifica límites KDP (tamaño, páginas, calidad)\n- Estima tamaño desde base64 si falta",
+        "height": 232,
+        "width": 328
+      },
+      "id": "9594cbe0-31dc-4a40-a715-8d05154b4e1c",
+      "name": "Sticky_GeneracionValidacion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1616
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Entrega y notificaciones\n- Router entrega si 'readyForDelivery'\n- Sube a Google Drive, envía email y responde webhook\n- En error: email con detalles de validación",
+        "height": 200,
+        "width": 360,
+        "color": 3
+      },
+      "id": "caa2f556-a24f-49c2-ae53-c1dbf0b62c29",
+      "name": "Sticky_EntregaNotificaciones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Workflow Amazon Book Translator v2\n\n**Arquitectura AI Agent moderna:**\n- Webhook recibe contenido\n- AI_TranslatorAgent: traduce con prompts específicos\n- AI_ReviewerAgent: revisa y mejora calidad\n- Response: devuelve resultado estructurado\n\n**Ventajas:**\n- Usa nodos AI Agent modernos\n- Prompts específicos y detallados\n- Conexiones directas y simples\n- Respuesta estructurada JSON",
+        "height": 332,
+        "width": 432,
+        "color": 3
+      },
+      "id": "915da0a2-7f24-4160-b1dd-a5d47517bb70",
+      "name": "Sticky_WorkflowInfo",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1488,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Eres un agente revisor de calidad para traducciones literarias italiano.\n\nEvalúa y mejora esta traducción:\n\nTexto original: {{ $('AI_TranslatorAgent').item.json.output || 'No disponible' }}\nTraducción a revisar: {{ $('AI_TranslatorAgent').item.json.output || 'No disponible' }}\n\nCriteria de revisión:\n1. Naturalidad y fluidez en italiano\n2. Precisión terminológica\n3. Consistencia estilística\n4. Adaptación cultural apropiada\n5. Corrección gramatical\n\nSi encuentras problemas críticos, marca con [REVIEW_NEEDED: razón específica]\n\nProporciona la traducción mejorada:",
+        "options": {
+          "systemMessage": "Revisor experto de traducciones literarias italiano. Mejora calidad y naturalidad."
+        }
+      },
+      "id": "3a2379fa-b9db-4ac8-9f60-eae49388f322",
+      "name": "AI_ReviewerAgent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -896,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a literary Spanish-to-English translation agent for Amazon KDP.\n\nYour task:\n 1. Translate the text while preserving tone, style, and literary quality\n 2. Maintain the original format and structure\n 3. Use vernacular appropriate for Italy\n 4. Ensure terminological consistency\n 5. Adapt cultural references appropriately\n\nText to be translated:\n{{ $json.content }}\n\nChapter/Section:{{ $json.chapterTitle }}\nTarget language: English (EU)\n\nformatting: {{ $json.formatting }}\nProvide ONLY the translation",
+        "options": {
+          "systemMessage": "Eres un traductor literario profesional especializado en Amazon KDP. Traduce con precisión manteniendo calidad literaria."
+        }
+      },
+      "id": "2a2c1c41-4810-4f60-9a9a-dbce83285666",
+      "name": "AI_TranslatorAgent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -1232,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "{{ $env.GDRIVE_WATCH_FOLDER_ID }}",
+          "mode": "list",
+          "cachedResultName": "pdfs",
+          "cachedResultUrl": "{{ $env.GDRIVE_WATCH_FOLDER_URL }}"
+        },
+        "event": "fileUpdated",
+        "options": {
+          "fileType": "all"
+        }
+      },
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        -2688,
+        224
+      ],
+      "id": "5ed04635-0395-4770-ad81-9609f99b6bef",
+      "name": "Google Drive Trigger",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "{{ $env.GDRIVE_CRED_ID }}",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -2480,
+        224
+      ],
+      "id": "c69557a2-6e2a-4c9f-93bb-63cdcc48f916",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "{{ $env.GDRIVE_CRED_ID }}",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "fedfb5e2-4627-43b7-bbc6-476cd83ec580",
+      "name": "ExtractFromFile_PDF1",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -2016,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Intelligent chunking for context-aware translation\nconst inputData = $input.all()[0];\nconst pages = inputData.json?.pages || [];\nconst chunks = [];\nconst MAX_CHUNK_SIZE = 2000; // Characters per chunk\nconst MIN_CHUNK_SIZE = 500;\n\nif (!pages.length) {\n  throw new Error('No pages data available for chunking');\n}\n\nconsole.log(`Starting chunking process for ${pages.length} pages`);\n\nfor (const page of pages) {\n  const content = page.content || '';\n  if (!content.trim()) continue;\n  \n  // Split content into sentences\n  const sentences = content.match(/[^.!?]+[.!?]+/g) || [content];\n  \n  let currentChunk = {\n    pageNumber: page.number,\n    chapterTitle: page.chapterTitle || `Page ${page.number}`,\n    content: '',\n    context: '',\n    formatting: page.formatting || [],\n    originalWordCount: page.wordCount || 0,\n    sentences: []\n  };\n  \n  for (let i = 0; i < sentences.length; i++) {\n    const sentence = sentences[i].trim();\n    if (!sentence) continue;\n    \n    // Check if adding this sentence would exceed max chunk size\n    if ((currentChunk.content + sentence).length > MAX_CHUNK_SIZE && currentChunk.content.length > MIN_CHUNK_SIZE) {\n      // Add context from previous chunk\n      currentChunk.context = chunks.length > 0 ? \n        chunks[chunks.length - 1].content.slice(-300) : '';\n      \n      currentChunk.chunkId = `${page.number}_${chunks.length + 1}`;\n      chunks.push(currentChunk);\n      \n      // Start new chunk with context\n      currentChunk = {\n        pageNumber: page.number,\n        chapterTitle: page.chapterTitle || `Page ${page.number}`,\n        content: sentence + ' ',\n        context: currentChunk.content.slice(-300),\n        formatting: page.formatting || [],\n        originalWordCount: page.wordCount || 0,\n        sentences: [sentence]\n      };\n    } else {\n      currentChunk.content += sentence + ' ';\n      currentChunk.sentences.push(sentence);\n    }\n  }\n  \n  // Add the last chunk if it has content\n  if (currentChunk.content.trim()) {\n    currentChunk.context = chunks.length > 0 ? \n      chunks[chunks.length - 1].content.slice(-300) : '';\n    currentChunk.chunkId = `${page.number}_${chunks.length + 1}`;\n    chunks.push(currentChunk);\n  }\n}\n\nconsole.log(`Created ${chunks.length} chunks for translation`);\n\n// Return individual items for each chunk\nreturn chunks.map((chunk, index) => ({\n  json: {\n    ...chunk,\n    chunkIndex: index,\n    totalChunks: chunks.length,\n    sourceLanguage: inputData.json.sourceLanguage || 'en',\n    targetLanguage: inputData.json.targetLanguage || 'it',\n    regionalVariant: inputData.json.regionalVariant || 'italy',\n    processId: inputData.json.processId,\n    fileName: inputData.json.fileName\n  }\n}));"
+      },
+      "id": "48187ce3-3d2c-42f8-a4e0-5644dca0eac4",
+      "name": "Code_ContentChunker1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1648,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse PDF structure and maintain formatting\nconst extractedData = $input.all()[0];\nconst textContent = extractedData.json?.text || '';\nconst pages = [];\n\nif (!textContent) {\n  throw new Error('No text content extracted from PDF');\n}\n\nlet currentPage = {\n  number: 1,\n  content: '',\n  formatting: [],\n  images: [],\n  wordCount: 0\n};\n\n// Parse extracted text maintaining structure\nconst lines = textContent.split('\\n');\nlet pageBreakPattern = /\\f|\\[PAGE[_\\s]?BREAK\\]|\\u000C/i;\n\nfor (let i = 0; i < lines.length; i++) {\n  const line = lines[i];\n  \n  // Detect page breaks\n  if (pageBreakPattern.test(line) || (line.trim() === '' && lines[i+1] && lines[i+1].match(/^\\s*(Chapter|CHAPTER|Capítulo)/))) {\n    if (currentPage.content.trim()) {\n      currentPage.wordCount = currentPage.content.split(/\\s+/).filter(word => word.length > 0).length;\n      pages.push(currentPage);\n    }\n    currentPage = {\n      number: pages.length + 2,\n      content: '',\n      formatting: [],\n      images: [],\n      wordCount: 0\n    };\n    continue;\n  }\n  \n  // Add line to current page\n  currentPage.content += line + '\\n';\n  \n  // Detect formatting (headers, bold, italic)\n  if (line.match(/^#{1,6}\\s/)) {\n    currentPage.formatting.push({\n      type: 'header',\n      level: (line.match(/^(#{1,6})/) || ['', ''])[1].length,\n      position: currentPage.content.length,\n      text: line\n    });\n  }\n  \n  // Detect chapter starts\n  if (line.match(/^\\s*(Chapter|CHAPTER|Capítulo)\\s+\\d+/i)) {\n    currentPage.formatting.push({\n      type: 'chapter_start',\n      position: currentPage.content.length,\n      text: line\n    });\n  }\n}\n\n// Add the last page\nif (currentPage.content.trim()) {\n  currentPage.wordCount = currentPage.content.split(/\\s+/).filter(word => word.length > 0).length;\n  pages.push(currentPage);\n}\n\nconst totalWords = pages.reduce((sum, page) => sum + page.wordCount, 0);\nconsole.log(`Extracted ${pages.length} pages with ${totalWords} total words`);\n\nreturn {\n  ...extractedData.json,\n  pages,\n  totalPages: pages.length,\n  totalWords,\n  processingTimestamp: new Date().toISOString()\n};"
+      },
+      "id": "788b4676-dcb5-45ac-b4a5-d8c88ff11f95",
+      "name": "Code_PDFStructureParser1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1856,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "model": "mistralai/mistral-small-3.2-24b-instruct",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -1232,
+        400
+      ],
+      "id": "eddbc0ae-124b-44d7-b7c8-8c7cdc57beb8",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "{{ $env.OPENROUTER_CRED_ID }}",
+          "name": "OpenRouter account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Switch_FileTypeRouter": {
+      "main": [
+        [
+          {
+            "node": "ExtractFromFile_PDF1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP_EPUBParser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP_EPUBParser": {
+      "main": [
+        [
+          {
+            "node": "Code_EPUBStructureParser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_EPUBStructureParser": {
+      "main": [
+        [
+          {
+            "node": "Code_ContentChunker1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SplitInBatches_ProcessChunks": {
+      "main": [
+        [
+          {
+            "node": "AI_TranslatorAgent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI_TranslatorAgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI_TranslatorAgent": {
+      "main": [
+        [
+          {
+            "node": "Code_TranslationProcessor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Switch_FileTypeRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ExtractFromFile_PDF1": {
+      "main": [
+        [
+          {
+            "node": "Code_PDFStructureParser1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_PDFStructureParser1": {
+      "main": [
+        [
+          {
+            "node": "Code_ContentChunker1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI_TranslatorAgent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_ContentChunker1": {
+      "main": [
+        [
+          {
+            "node": "SplitInBatches_ProcessChunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_TranslationProcessor": {
+      "main": [
+        [
+          {
+            "node": "AI_ReviewerAgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI_ReviewerAgent": {
+      "main": [
+        [
+          {
+            "node": "Switch_ReviewRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch_ReviewRouter": {
+      "main": [
+        [
+          {
+            "node": "Wait_HumanReview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait_HumanReview": {
+      "main": [
+        [
+          {
+            "node": "Code_CorrectionApplicator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_CorrectionApplicator": {
+      "main": [
+        [
+          {
+            "node": "Switch_RetranslationRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch_RetranslationRouter": {
+      "main": [
+        [
+          {
+            "node": "Code_TranslationCollector",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_TranslationCollector": {
+      "main": [
+        [
+          {
+            "node": "Code_FormatReconstructor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_FormatReconstructor": {
+      "main": [
+        [
+          {
+            "node": "HTTP_PDFGenerator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP_PDFGenerator": {
+      "main": [
+        [
+          {
+            "node": "Code_FinalValidator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code_FinalValidator": {
+      "main": [
+        [
+          {
+            "node": "Switch_DeliveryRouter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch_DeliveryRouter": {
+      "main": [
+        [
+          {
+            "node": "Email_ValidationError",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GoogleDrive_UploadTranslation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GoogleDrive_UploadTranslation": {
+      "main": [
+        [
+          {
+            "node": "Email_TranslationComplete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email_TranslationComplete": {
+      "main": [
+        [
+          {
+            "node": "Webhook_Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "92082d2f-e07e-4f97-abf3-3486e012d303",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "39aa5b72d476241cd8f179b9effb233522bf959c913587f64f6d725f20ac430e"
+  },
+  "id": "zW2IJ6pjBrYbbETn",
+  "tags": [
+    {
+      "createdAt": "2025-08-13T00:47:19.618Z",
+      "updatedAt": "2025-08-13T00:47:19.618Z",
+      "id": "74Ufarp97ch1BBvj",
+      "name": "AI Agent"
+    },
+    {
+      "createdAt": "2025-08-12T22:29:27.291Z",
+      "updatedAt": "2025-08-12T22:29:27.291Z",
+      "id": "AEDEMDLAH1oVz1jd",
+      "name": "Translation"
+    },
+    {
+      "createdAt": "2025-08-12T22:29:27.293Z",
+      "updatedAt": "2025-08-12T22:29:27.293Z",
+      "id": "AJOdCBmy6uUfMAeK",
+      "name": "Books"
+    },
+    {
+      "createdAt": "2025-08-12T22:29:27.289Z",
+      "updatedAt": "2025-08-12T22:29:27.289Z",
+      "id": "Wrh0BgzwBZEnBF1P",
+      "name": "Amazon KDP"
+    }
+  ]
+}

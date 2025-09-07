@@ -1,0 +1,234 @@
+{
+  "name": "Cover Translation Sub-workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/translate-cover",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryData": true
+        }
+      },
+      "id": "cover_01_webhook_trigger",
+      "name": "Webhook_CoverUpload",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://vision.googleapis.com/v1/images:annotate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{ $env.GOOGLE_VISION_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"requests\": [\n    {\n      \"image\": {\n        \"content\": \"{{ $binary.data.data }}\"\n      },\n      \"features\": [\n        {\n          \"type\": \"TEXT_DETECTION\",\n          \"maxResults\": 50\n        },\n        {\n          \"type\": \"DOCUMENT_TEXT_DETECTION\",\n          \"maxResults\": 50\n        }\n      ]\n    }\n  ]\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "cover_02_ocr_service",
+      "name": "HTTP_OCRService",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process and prepare cover text for translation\nconst ocrResult = $input.all()[0];\nconst responses = ocrResult.json?.responses || [];\n\nif (!responses.length || !responses[0].textAnnotations) {\n  throw new Error('No text detected in cover image');\n}\n\nconst textAnnotations = responses[0].textAnnotations;\nconst coverTexts = [];\n\nconsole.log(`Processing ${textAnnotations.length} text annotations from cover`);\n\n// Skip the first annotation (full text) and process individual text blocks\nfor (let i = 1; i < textAnnotations.length; i++) {\n  const annotation = textAnnotations[i];\n  \n  if (annotation.description && annotation.description.trim() && annotation.boundingPoly) {\n    const boundingPoly = annotation.boundingPoly.vertices;\n    \n    coverTexts.push({\n      text: annotation.description.trim(),\n      boundingBox: {\n        topLeft: boundingPoly[0] || { x: 0, y: 0 },\n        topRight: boundingPoly[1] || { x: 0, y: 0 },\n        bottomRight: boundingPoly[2] || { x: 0, y: 0 },\n        bottomLeft: boundingPoly[3] || { x: 0, y: 0 }\n      },\n      fontSize: estimateFontSize(boundingPoly),\n      area: calculateArea(boundingPoly),\n      position: calculateCenterPosition(boundingPoly)\n    });\n  }\n}\n\n// Group related text elements (title, subtitle, author, etc.)\nconst groupedTexts = groupTextElements(coverTexts);\n\nconsole.log(`Identified ${groupedTexts.length} text groups on cover`);\n\nfunction estimateFontSize(vertices) {\n  if (!vertices || vertices.length < 2) return 12;\n  const height = Math.abs((vertices[2]?.y || 0) - (vertices[0]?.y || 0));\n  return Math.max(8, Math.min(72, height * 0.75)); // Estimate font size from bounding box height\n}\n\nfunction calculateArea(vertices) {\n  if (!vertices || vertices.length < 4) return 0;\n  const width = Math.abs((vertices[1]?.x || 0) - (vertices[0]?.x || 0));\n  const height = Math.abs((vertices[2]?.y || 0) - (vertices[0]?.y || 0));\n  return width * height;\n}\n\nfunction calculateCenterPosition(vertices) {\n  if (!vertices || vertices.length < 4) return { x: 0, y: 0 };\n  const centerX = vertices.reduce((sum, v) => sum + (v.x || 0), 0) / vertices.length;\n  const centerY = vertices.reduce((sum, v) => sum + (v.y || 0), 0) / vertices.length;\n  return { x: Math.round(centerX), y: Math.round(centerY) };\n}\n\nfunction groupTextElements(texts) {\n  if (!texts.length) return [];\n  \n  // Sort by area (largest first) and position (top to bottom)\n  const sortedTexts = texts.sort((a, b) => {\n    const areaDiff = b.area - a.area;\n    if (Math.abs(areaDiff) > 1000) return areaDiff; // Significant area difference\n    return a.position.y - b.position.y; // Same area, sort by vertical position\n  });\n  \n  const groups = [];\n  const used = new Set();\n  \n  for (let i = 0; i < sortedTexts.length; i++) {\n    if (used.has(i)) continue;\n    \n    const currentText = sortedTexts[i];\n    const group = {\n      text: currentText.text,\n      combinedText: currentText.text,\n      type: determineTextType(currentText, i, sortedTexts.length),\n      boundingBox: currentText.boundingBox,\n      fontSize: currentText.fontSize,\n      position: currentText.position,\n      elements: [currentText]\n    };\n    \n    // Find nearby text elements that might belong to the same group\n    for (let j = i + 1; j < sortedTexts.length; j++) {\n      if (used.has(j)) continue;\n      \n      const otherText = sortedTexts[j];\n      if (areNearby(currentText.position, otherText.position, 50)) {\n        group.combinedText += ' ' + otherText.text;\n        group.elements.push(otherText);\n        used.add(j);\n      }\n    }\n    \n    groups.push(group);\n    used.add(i);\n  }\n  \n  return groups;\n}\n\nfunction determineTextType(textElement, index, totalElements) {\n  const text = textElement.text.toLowerCase();\n  const area = textElement.area;\n  \n  // Determine text type based on position, size, and content\n  if (index === 0 && area > 5000) return 'title';\n  if (text.includes('author') || text.includes('by ')) return 'author';\n  if (text.includes('subtitle') || (index === 1 && area > 2000)) return 'subtitle';\n  if (text.includes('series') || text.includes('volume') || text.includes('book')) return 'series';\n  if (text.length < 20 && area < 2000) return 'label';\n  \n  return 'content';\n}\n\nfunction areNearby(pos1, pos2, threshold) {\n  const distance = Math.sqrt(Math.pow(pos1.x - pos2.x, 2) + Math.pow(pos1.y - pos2.y, 2));\n  return distance <= threshold;\n}\n\nreturn {\n  originalCoverData: ocrResult.json,\n  extractedTexts: coverTexts,\n  groupedTexts: groupedTexts,\n  totalTextElements: coverTexts.length,\n  totalGroups: groupedTexts.length,\n  processedAt: new Date().toISOString()\n};"
+      },
+      "id": "cover_03_text_processor",
+      "name": "Code_CoverTextProcessor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 300]
+    },
+    {
+      "parameters": {
+        "model": "claude-3-5-sonnet-20241022",
+        "options": {
+          "systemMessage": "You are an expert translator specializing in book cover translations for Amazon KDP publishing.\n\nYour task is to translate book cover text elements while:\n\n1. PRESERVING marketing impact and emotional appeal\n2. ADAPTING titles for target market appeal (may not be literal)\n3. MAINTAINING proper capitalization and formatting\n4. ENSURING cultural appropriateness for Italian market\n5. KEEPING author names unchanged unless they have established Italian versions\n6. ADAPTING series names and subtitles appropriately\n\nIMPORTANT RULES:\n- Book titles should be marketable in Italian, not literal translations\n- Maintain the genre conventions (romance, thriller, fantasy, etc.)\n- Consider Italian publishing standards\n- Preserve any existing Italian branding if author is known in Italy\n- Keep taglines punchy and engaging\n\nFor each text element, provide:\n1. Original text\n2. Translated text\n3. Translation type (literal/adapted/unchanged)\n4. Reason for approach\n\nTarget Language: Italian\nTarget Market: Italy",
+          "temperature": 0.4,
+          "maxTokens": 2000
+        }
+      },
+      "id": "cover_04_claude_translator",
+      "name": "Anthropic_CoverTranslator",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [800, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "2",
+          "name": "Anthropic Claude API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process cover translation results and prepare for image generation\nconst coverData = $input.all()[0];\nconst translationResponse = $('Anthropic_CoverTranslator').item.json.response;\nconst groupedTexts = coverData.json.groupedTexts;\n\nconsole.log('Processing cover translation for image generation');\n\n// Parse Claude's translation response\nconst translatedElements = parseTranslationResponse(translationResponse, groupedTexts);\n\n// Prepare image generation request\nconst imageGenRequest = {\n  originalImage: $('Webhook_CoverUpload').item.binary.data,\n  textElements: translatedElements.map(element => ({\n    originalText: element.originalText,\n    translatedText: element.translatedText,\n    position: element.position,\n    fontSize: element.fontSize,\n    boundingBox: element.boundingBox,\n    type: element.type,\n    style: determineTextStyle(element)\n  })),\n  preserveDesign: true,\n  outputFormat: 'jpeg',\n  quality: 'high',\n  amazonKdpCompliant: true\n};\n\nfunction parseTranslationResponse(response, originalGroups) {\n  const results = [];\n  \n  // Simple parsing - in production, you might want more sophisticated parsing\n  const lines = response.split('\\n').filter(line => line.trim());\n  \n  for (let i = 0; i < originalGroups.length && i < lines.length; i++) {\n    const group = originalGroups[i];\n    const translationLine = lines[i];\n    \n    // Extract translated text (assuming format includes translation)\n    let translatedText = group.combinedText; // Default to original\n    \n    // Try to extract translation from response\n    const translationMatch = translationLine.match(/translated.*?[\"'](.*?)[\"']/i) || \n                           translationLine.match(/->\\s*[\"']?(.*?)[\"']?$/);\n    \n    if (translationMatch && translationMatch[1]) {\n      translatedText = translationMatch[1].trim();\n    }\n    \n    results.push({\n      originalText: group.combinedText,\n      translatedText: translatedText,\n      type: group.type,\n      position: group.position,\n      fontSize: group.fontSize,\n      boundingBox: group.boundingBox,\n      translationType: translatedText === group.combinedText ? 'unchanged' : 'translated'\n    });\n  }\n  \n  return results;\n}\n\nfunction determineTextStyle(element) {\n  const styles = {\n    fontFamily: 'Arial, sans-serif',\n    fontWeight: 'normal',\n    fontStyle: 'normal',\n    color: '#000000',\n    alignment: 'center'\n  };\n  \n  switch (element.type) {\n    case 'title':\n      styles.fontWeight = 'bold';\n      styles.fontSize = Math.max(element.fontSize, 24);\n      break;\n    case 'subtitle':\n      styles.fontWeight = 'normal';\n      styles.fontSize = Math.max(element.fontSize * 0.8, 16);\n      break;\n    case 'author':\n      styles.fontWeight = 'normal';\n      styles.fontSize = Math.max(element.fontSize * 0.9, 14);\n      break;\n    case 'series':\n      styles.fontWeight = 'normal';\n      styles.fontSize = Math.max(element.fontSize * 0.7, 12);\n      break;\n  }\n  \n  return styles;\n}\n\nconsole.log(`Prepared ${translatedElements.length} text elements for cover generation`);\n\nreturn {\n  ...coverData.json,\n  translatedElements: translatedElements,\n  imageGenerationRequest: imageGenRequest,\n  translationCompleted: true\n};"
+      },
+      "id": "cover_05_translation_processor",
+      "name": "Code_CoverTranslationProcessor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 300]
+    },
+    {
+      "parameters": {
+        "url": "{{ $env.IMAGE_GENERATOR_SERVICE_URL || 'http://localhost:8080/generate-cover' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.imageGenerationRequest }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "outputFormat": "binaryBuffer"
+            }
+          }
+        }
+      },
+      "id": "cover_06_image_generator",
+      "name": "HTTP_CoverImageGenerator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate generated cover meets Amazon KDP requirements\nconst generatedCover = $input.all()[0];\nconst binary = generatedCover.binary?.data;\n\nconst validation = {\n  passed: true,\n  issues: [],\n  warnings: [],\n  validatedAt: new Date().toISOString()\n};\n\nif (!binary) {\n  validation.passed = false;\n  validation.issues.push('No cover image generated');\n  return { json: validation };\n}\n\n// Check file size (Amazon recommends 2560x1600 pixels minimum)\nconst fileSize = binary.fileSize || 0;\nif (fileSize < 100 * 1024) { // Less than 100KB\n  validation.warnings.push('Cover file size is very small, may affect print quality');\n}\n\nif (fileSize > 50 * 1024 * 1024) { // More than 50MB\n  validation.passed = false;\n  validation.issues.push('Cover file size exceeds reasonable limits');\n}\n\n// Check image format\nconst mimeType = binary.mimeType || '';\nif (!['image/jpeg', 'image/jpg', 'image/png'].includes(mimeType)) {\n  validation.warnings.push('Image format may not be optimal for Amazon KDP');\n}\n\n// Additional validations would include:\n// - Image dimensions check\n// - Resolution check (300 DPI recommended)\n// - Color space validation\n// - Text readability assessment\n\nconst report = {\n  fileSize: Math.round(fileSize / 1024) + ' KB',\n  mimeType: mimeType,\n  generatedAt: new Date().toISOString()\n};\n\nconsole.log('Cover validation complete:', validation.passed ? 'PASSED' : 'FAILED');\n\nreturn {\n  json: {\n    validation,\n    report,\n    coverReady: validation.passed && validation.issues.length === 0\n  },\n  binary: generatedCover.binary\n};"
+      },
+      "id": "cover_07_cover_validator",
+      "name": "Code_CoverValidator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": {{ $json.coverReady }},\n  \"coverTranslation\": {\n    \"elementsTranslated\": {{ $('Code_CoverTranslationProcessor').item.json.translatedElements?.length || 0 }},\n    \"fileSize\": \"{{ $json.report?.fileSize || 'unknown' }}\",\n    \"format\": \"{{ $json.report?.mimeType || 'unknown' }}\"\n  },\n  \"validation\": {\n    \"passed\": {{ $json.validation?.passed || false }},\n    \"issues\": {{ $json.validation?.issues?.length || 0 }},\n    \"warnings\": {{ $json.validation?.warnings?.length || 0 }}\n  },\n  \"completedAt\": \"{{ $json.validation?.validatedAt || $now }}\"\n}",
+        "options": {}
+      },
+      "id": "cover_08_webhook_response",
+      "name": "Webhook_CoverResponse",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1600, 300]
+    }
+  ],
+  "connections": {
+    "cover_01_webhook_trigger": {
+      "main": [
+        [
+          {
+            "node": "cover_02_ocr_service",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_02_ocr_service": {
+      "main": [
+        [
+          {
+            "node": "cover_03_text_processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_03_text_processor": {
+      "main": [
+        [
+          {
+            "node": "cover_04_claude_translator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_04_claude_translator": {
+      "main": [
+        [
+          {
+            "node": "cover_05_translation_processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_05_translation_processor": {
+      "main": [
+        [
+          {
+            "node": "cover_06_image_generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_06_image_generator": {
+      "main": [
+        [
+          {
+            "node": "cover_07_cover_validator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "cover_07_cover_validator": {
+      "main": [
+        [
+          {
+            "node": "cover_08_webhook_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2024-08-12T00:00:00.000Z",
+      "updatedAt": "2024-08-12T00:00:00.000Z",
+      "id": "cover-translation",
+      "name": "Cover Translation"
+    },
+    {
+      "createdAt": "2024-08-12T00:00:00.000Z",
+      "updatedAt": "2024-08-12T00:00:00.000Z",
+      "id": "ocr",
+      "name": "OCR"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2024-08-12T00:00:00.000Z",
+  "versionId": "1"
+}

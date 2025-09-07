@@ -1,0 +1,274 @@
+{
+  "meta": {
+    "instanceId": "claude-demo"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-magnet",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "webhook-lead-capture",
+      "name": "Webhook_Lead_Capture",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 300],
+      "webhookId": "lead-capture-demo"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "email-validation",
+              "leftValue": "={{ $json.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "regex",
+                "rightType": "any"
+              },
+              "rightType": "any"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "email-validator",
+      "name": "Email_Validator",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "resource": "person",
+        "operation": "enrich",
+        "email": "={{ $json.email }}"
+      },
+      "id": "clearbit-enrichment",
+      "name": "Clearbit_Enrichment",
+      "type": "n8n-nodes-base.clearbit",
+      "typeVersion": 1,
+      "position": [680, 200],
+      "credentials": {
+        "clearbitApi": {
+          "id": "clearbit-demo-creds",
+          "name": "Clearbit API Demo"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": "#leads",
+        "text": "🎯 **Nuevo Lead Capturado!**\n\n📧 Email: {{ $('Webhook_Lead_Capture').item.json.email }}\n👤 Nombre: {{ $('Clearbit_Enrichment').item.json.person.name.fullName || 'No disponible' }}\n🏢 Empresa: {{ $('Clearbit_Enrichment').item.json.person.employment.name || 'No disponible' }}\n📍 Ubicación: {{ $('Clearbit_Enrichment').item.json.person.location || 'No disponible' }}\n\n_Procesado automáticamente por Lead Magnet Machine 🤖_"
+      },
+      "id": "slack-notification",
+      "name": "Slack_Team_Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [900, 120],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-demo-creds",
+          "name": "Slack API Demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "demo@empresa.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "¡Bienvenido! Tu Lead Magnet está aquí 🎁",
+        "message": "Hola {{ $('Clearbit_Enrichment').item.json.person.name.givenName || 'amigo' }},\n\n¡Gracias por tu interés! Como prometimos, aquí tienes tu recurso exclusivo.\n\n🔗 **Descarga tu Lead Magnet**: [enlace-personalizado]\n\n¿Sabías que personas como tú en {{ $('Clearbit_Enrichment').item.json.person.employment.name || 'tu industria' }} han aumentado su productividad un 40% con nuestras técnicas?\n\nEn los próximos días recibirás más contenido valioso. ¡Mantente atento!\n\nSaludos,\nEl equipo de Marketing\n\n---\nEste email fue enviado automáticamente por nuestro sistema de Lead Magnet Machine 🤖",
+        "options": {}
+      },
+      "id": "welcome-email",
+      "name": "Welcome_Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [900, 200],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-demo-creds",
+          "name": "SMTP Demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "contact",
+        "operation": "upsert",
+        "email": "={{ $json.email }}",
+        "additionalFields": {
+          "firstname": "={{ $('Clearbit_Enrichment').item.json.person.name.givenName || '' }}",
+          "lastname": "={{ $('Clearbit_Enrichment').item.json.person.name.familyName || '' }}",
+          "company": "={{ $('Clearbit_Enrichment').item.json.person.employment.name || '' }}",
+          "jobtitle": "={{ $('Clearbit_Enrichment').item.json.person.employment.title || '' }}",
+          "city": "={{ $('Clearbit_Enrichment').item.json.person.location || '' }}",
+          "lead_source": "Lead Magnet Machine",
+          "lead_status": "New",
+          "enrichment_data": "{{ JSON.stringify($('Clearbit_Enrichment').item.json) }}"
+        }
+      },
+      "id": "hubspot-contact",
+      "name": "HubSpot_Contact_Upsert",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.1,
+      "position": [900, 280],
+      "credentials": {
+        "hubspotApi": {
+          "id": "hubspot-demo-creds",
+          "name": "HubSpot API Demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "unit": "hours",
+        "amount": 24
+      },
+      "id": "delay-followup",
+      "name": "Delay_24h",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1120, 280]
+    },
+    {
+      "parameters": {
+        "fromEmail": "demo@empresa.com",
+        "toEmail": "={{ $('Webhook_Lead_Capture').item.json.email }}",
+        "subject": "¿Cómo va tu progreso? 📈",
+        "message": "Hola {{ $('Clearbit_Enrichment').item.json.person.name.givenName || 'amigo' }},\n\nEspero que hayas tenido oportunidad de revisar el recurso que te enviamos ayer.\n\n¿Te gustaría programar una llamada de 15 minutos para discutir cómo podemos ayudarte específicamente en {{ $('Clearbit_Enrichment').item.json.person.employment.name || 'tu empresa' }}?\n\n📅 [Agenda tu llamada aquí]\n\nMientras tanto, aquí tienes otro recurso que puede interesarte: [enlace-adicional]\n\nSaludos,\nEl equipo de Marketing\n\n---\nEste email fue enviado automáticamente por nuestro sistema de nurturing 🤖"
+      },
+      "id": "followup-email",
+      "name": "Followup_Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1340, 280],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-demo-creds",
+          "name": "SMTP Demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": "#leads",
+        "text": "❌ **Error en Lead Capture**\n\n📧 Email inválido: {{ $('Webhook_Lead_Capture').item.json.email }}\n⚠️ Origen: {{ $('Webhook_Lead_Capture').item.json.source || 'Desconocido' }}\n\n_Requiere revisión manual_"
+      },
+      "id": "error-notification",
+      "name": "Error_Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [680, 400],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-demo-creds",
+          "name": "Slack API Demo"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook_Lead_Capture": {
+      "main": [
+        [
+          {
+            "node": "Email_Validator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email_Validator": {
+      "main": [
+        [
+          {
+            "node": "Clearbit_Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error_Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clearbit_Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Slack_Team_Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Welcome_Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HubSpot_Contact_Upsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot_Contact_Upsert": {
+      "main": [
+        [
+          {
+            "node": "Delay_24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delay_24h": {
+      "main": [
+        [
+          {
+            "node": "Followup_Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {},
+  "tags": ["demo", "marketing", "lead-generation"],
+  "triggerCount": 1,
+  "updatedAt": "2025-01-09T00:00:00.000Z",
+  "versionId": "claude-demo-v1"
+}
